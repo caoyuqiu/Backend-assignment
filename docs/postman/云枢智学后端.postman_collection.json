@@ -1,0 +1,606 @@
+{
+  "info": {
+    "name": "云枢智学 · 后端接口集合",
+    "description": "云枢智学后端主要接口集合。先执行登录请求，Postman 会自动保存 Cookie；写请求由集合级脚本自动从 Cookie 读取 CSRF Token 并写入 X-CSRF-Token。管理员登录需要先获取验证码并填写 captcha_id / captcha。",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:8080" },
+    { "key": "phone", "value": "13900000000" },
+    { "key": "password", "value": "Demo123456" },
+    { "key": "newPassword", "value": "Demo1234567" },
+    { "key": "smsCode", "value": "123456" },
+    { "key": "stageId", "value": "11" },
+    { "key": "practiceTicket", "value": "" },
+    { "key": "clientSessionKey", "value": "" },
+    { "key": "practiceQuestionId", "value": "" },
+    { "key": "practiceSessionId", "value": "" },
+    { "key": "interviewSessionId", "value": "" },
+    { "key": "interviewQuestionId", "value": "" },
+    { "key": "interviewReportId", "value": "" },
+    { "key": "wrongQuestionId", "value": "" },
+    { "key": "messageId", "value": "" },
+    { "key": "appealId", "value": "" },
+    { "key": "adminUsername", "value": "admin" },
+    { "key": "adminPassword", "value": "Admin@123456" },
+    { "key": "captchaId", "value": "" },
+    { "key": "captcha", "value": "" }
+  ],
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "const isAdmin = pm.request.url.toString().includes('/api/v1/admin/');",
+          "const csrf = pm.cookies.get(isAdmin ? 'ys_admin_csrf' : 'ys_student_csrf');",
+          "if (csrf) {",
+          "  pm.request.headers.upsert({ key: 'X-CSRF-Token', value: csrf });",
+          "}"
+        ]
+      }
+    }
+  ],
+  "item": [
+    {
+      "name": "01 健康检查与公开数据",
+      "item": [
+        {
+          "name": "健康检查",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/actuator/health"
+          }
+        },
+        {
+          "name": "学科列表",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/public/subjects"
+          }
+        },
+        {
+          "name": "能力维度列表",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/public/dimensions"
+          }
+        },
+        {
+          "name": "页面 PV 上报",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"page_path\":\"/postman-check\",\"page_title\":\"Postman\",\"visitor_key\":\"postman-visitor\"}"
+            },
+            "url": "{{baseUrl}}/api/v1/public/page-views"
+          }
+        }
+      ]
+    },
+    {
+      "name": "02 公开认证",
+      "item": [
+        {
+          "name": "发送注册验证码",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"phone\":\"{{phone}}\",\"scene\":\"register\"}"
+            },
+            "url": "{{baseUrl}}/api/v1/public/auth/sms-codes"
+          }
+        },
+        {
+          "name": "注册学员",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"phone\":\"{{phone}}\",\"sms_code\":\"{{smsCode}}\",\"password\":\"{{password}}\",\"nickname\":\"Postman学员\",\"terms_agreed\":true,\"age_confirmed\":true}"
+            },
+            "url": "{{baseUrl}}/api/v1/public/auth/register"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('注册成功', () => pm.expect(pm.response.json().code).to.eql('OK'));",
+                  "const data = pm.response.json().data;",
+                  "if (data && data.student) pm.collectionVariables.set('studentId', data.student.id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "密码登录",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"phone\":\"{{phone}}\",\"password\":\"{{password}}\"}"
+            },
+            "url": "{{baseUrl}}/api/v1/public/auth/login/password"
+          }
+        },
+        {
+          "name": "发送登录验证码",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"phone\":\"{{phone}}\",\"scene\":\"login\"}"
+            },
+            "url": "{{baseUrl}}/api/v1/public/auth/sms-codes"
+          }
+        },
+        {
+          "name": "验证码登录",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"phone\":\"{{phone}}\",\"sms_code\":\"{{smsCode}}\"}"
+            },
+            "url": "{{baseUrl}}/api/v1/public/auth/login/sms"
+          }
+        },
+        {
+          "name": "发送找回密码验证码",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"phone\":\"{{phone}}\",\"scene\":\"reset_password\"}"
+            },
+            "url": "{{baseUrl}}/api/v1/public/auth/sms-codes"
+          }
+        },
+        {
+          "name": "找回密码-验证手机号",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"phone\":\"{{phone}}\",\"sms_code\":\"{{smsCode}}\"}"
+            },
+            "url": "{{baseUrl}}/api/v1/public/auth/password-reset/verify"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const data = pm.response.json().data;",
+                  "if (data && data.reset_token) pm.collectionVariables.set('resetToken', data.reset_token);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "找回密码-重置密码",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"reset_token\":\"{{resetToken}}\",\"new_password\":\"{{newPassword}}\"}"
+            },
+            "url": "{{baseUrl}}/api/v1/public/auth/password-reset/confirm"
+          }
+        },
+        {
+          "name": "OAuth 模拟授权（浏览器打开）",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/public/auth/oauth/github/authorize?redirect=/&mock_account=postman"
+          }
+        }
+      ]
+    },
+    {
+      "name": "03 学员首页与学习",
+      "item": [
+        {
+          "name": "当前会话",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/student/auth/session"
+          }
+        },
+        {
+          "name": "登录首页",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/student/home"
+          }
+        },
+        {
+          "name": "学习学科",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/student/learning/subjects"
+          }
+        },
+        {
+          "name": "学习路线",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/student/learning/routes?subject_id=1"
+          }
+        }
+      ]
+    },
+    {
+      "name": "04 刷题与错题",
+      "item": [
+        {
+          "name": "刷题题库学科",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/student/question-bank/subjects"
+          }
+        },
+        {
+          "name": "简答额度",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/student/practice/quota"
+          }
+        },
+        {
+          "name": "开始练习",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"client_session_key\":\"{{$guid}}\",\"stage_id\":{{stageId}},\"mode\":\"sequence\"}"
+            },
+            "url": "{{baseUrl}}/api/v1/student/practice/sessions"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const data = pm.response.json().data;",
+                  "if (data) {",
+                  "  pm.collectionVariables.set('practiceTicket', data.practice_ticket);",
+                  "  pm.collectionVariables.set('clientSessionKey', data.client_session_key);",
+                  "  if (data.questions && data.questions.length) pm.collectionVariables.set('practiceQuestionId', data.questions[0].id);",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "逐题判分",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"practice_ticket\":\"{{practiceTicket}}\",\"client_session_key\":\"{{clientSessionKey}}\",\"question_id\":\"{{practiceQuestionId}}\",\"answer\":\"A\"}"
+            },
+            "url": "{{baseUrl}}/api/v1/student/practice/answers/grade"
+          }
+        },
+        {
+          "name": "练习历史",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/student/practice/sessions?page=1&page_size=10"
+          }
+        },
+        {
+          "name": "错题统计",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/student/wrong-questions/stats"
+          }
+        },
+        {
+          "name": "错题列表",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/student/wrong-questions?page=1&page_size=10"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const data = pm.response.json().data;",
+                  "if (data && data.items && data.items.length) pm.collectionVariables.set('wrongQuestionId', data.items[0].id);"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "05 面试与报告",
+      "item": [
+        {
+          "name": "面试配置",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/student/interview/config"
+          }
+        },
+        {
+          "name": "开始面试",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"client_session_key\":\"{{$guid}}\",\"subject_id\":\"1\",\"difficulty\":\"medium\",\"question_count\":3,\"recording_consent\":false}"
+            },
+            "url": "{{baseUrl}}/api/v1/student/interview/sessions"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const data = pm.response.json().data;",
+                  "if (data) {",
+                  "  pm.collectionVariables.set('interviewSessionId', data.session.id);",
+                  "  if (data.questions && data.questions.length) pm.collectionVariables.set('interviewQuestionId', data.questions[0].interview_question_id);",
+                  "}"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "提交面试回答",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"interview_question_id\":\"{{interviewQuestionId}}\",\"answer\":\"Postman 测试回答\",\"answer_source\":\"text\"}"
+            },
+            "url": "{{baseUrl}}/api/v1/student/interview/sessions/{{interviewSessionId}}/answers"
+          }
+        },
+        {
+          "name": "结束面试",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{}" },
+            "url": "{{baseUrl}}/api/v1/student/interview/sessions/{{interviewSessionId}}/finish"
+          }
+        },
+        {
+          "name": "面试报告列表",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/student/interview/reports?page=1&page_size=10"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const data = pm.response.json().data;",
+                  "if (data && data.items && data.items.length) pm.collectionVariables.set('interviewReportId', data.items[0].id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "面试报告详情",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/student/interview/reports/{{interviewReportId}}"
+          }
+        },
+        {
+          "name": "能力总览",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/student/ability/overview"
+          }
+        },
+        {
+          "name": "维度推荐",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/student/ability/dimensions/1/recommendations"
+          }
+        }
+      ]
+    },
+    {
+      "name": "06 消息、申诉与个人中心",
+      "item": [
+        {
+          "name": "消息列表",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/student/messages?page=1&page_size=10"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const data = pm.response.json().data;",
+                  "if (data && data.items && data.items.length) pm.collectionVariables.set('messageId', data.items[0].id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "未读数",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/student/messages/unread-count"
+          }
+        },
+        {
+          "name": "标记消息已读",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{}" },
+            "url": "{{baseUrl}}/api/v1/student/messages/{{messageId}}/read"
+          }
+        },
+        {
+          "name": "全部标记已读",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{}" },
+            "url": "{{baseUrl}}/api/v1/student/messages/read-all"
+          }
+        },
+        {
+          "name": "申诉列表",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/student/appeals?page=1&page_size=10"
+          }
+        },
+        {
+          "name": "个人资料",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/student/profile"
+          }
+        },
+        {
+          "name": "修改昵称",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"nickname\":\"Postman用户\"}" },
+            "url": "{{baseUrl}}/api/v1/student/profile"
+          }
+        },
+        {
+          "name": "修改密码",
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"old_password\":\"{{password}}\",\"new_password\":\"{{newPassword}}\"}"
+            },
+            "url": "{{baseUrl}}/api/v1/student/profile/password"
+          }
+        },
+        {
+          "name": "修改录音授权",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"status\":\"withdrawn\"}" },
+            "url": "{{baseUrl}}/api/v1/student/profile/recording-consent"
+          }
+        }
+      ]
+    },
+    {
+      "name": "07 管理端",
+      "item": [
+        {
+          "name": "获取后台验证码",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/admin/auth/captcha"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const data = pm.response.json().data;",
+                  "if (data && data.captcha_id) pm.collectionVariables.set('captchaId', data.captcha_id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "后台登录",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"username\":\"{{adminUsername}}\",\"password\":\"{{adminPassword}}\",\"captcha_id\":\"{{captchaId}}\",\"captcha\":\"{{captcha}}\"}"
+            },
+            "url": "{{baseUrl}}/api/v1/admin/auth/login"
+          }
+        },
+        {
+          "name": "数据看板",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/admin/dashboard/overview"
+          }
+        },
+        {
+          "name": "后台学科列表",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/admin/subjects"
+          }
+        },
+        {
+          "name": "学员列表",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/admin/students?page=1&page_size=10"
+          }
+        },
+        {
+          "name": "申诉列表",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/admin/appeals?page=1&page_size=10"
+          }
+        },
+        {
+          "name": "操作日志",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/admin/operation-logs?page=1&page_size=10"
+          }
+        }
+      ]
+    }
+  ]
+}

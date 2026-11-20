@@ -1,0 +1,19 @@
+{
+  "source_total": 375,
+  "imported": 372,
+  "duplicates_skipped": 3,
+  "by_subject": {
+    "AI 应用与智能体开发": 372
+  },
+  "by_difficulty": {
+    "中等": 372
+  },
+  "by_dimension": {
+    "基础概念": 59,
+    "工程实践": 98,
+    "项目经验": 39,
+    "技术深度": 141,
+    "问题分析": 33,
+    "表达逻辑": 2
+  }
+}

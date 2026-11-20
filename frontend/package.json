@@ -1,0 +1,19 @@
+{
+  "name": "yunshu-zhixue-frontend",
+  "private": true,
+  "version": "0.1.0",
+  "description": "云枢智学前端 monorepo（学员端 + 管理端）",
+  "packageManager": "pnpm@9.12.0",
+  "pnpm": {
+    "overrides": {
+      "rollup": "4.68.3"
+    }
+  },
+  "scripts": {
+    "dev:student": "corepack pnpm --filter @yunshu/student-web dev",
+    "dev:admin": "corepack pnpm --filter @yunshu/admin-web dev",
+    "build:student": "corepack pnpm --filter @yunshu/student-web build",
+    "build:admin": "corepack pnpm --filter @yunshu/admin-web build",
+    "typecheck": "corepack pnpm -r typecheck"
+  }
+}
