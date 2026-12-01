@@ -9,11 +9,13 @@ public record PracticeStartVO(
         String mode,
         String subjectId,
         String stageId,
+        Instant startedAt,
         Instant expiresAt,
         int startIndex,
         int practicedCount,
         int stageQuestionCount,
         PracticeQuotaVO shortAnswerQuota,
-        List<PracticeQuestionVO> questions
+        List<PracticeQuestionVO> questions,
+        List<PracticeAnswerStateVO> answers
 ) {
 }

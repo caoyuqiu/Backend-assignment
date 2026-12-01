@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, reactive, ref } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import {
   answerInterview,
@@ -48,6 +48,19 @@ const answerText = ref('');
 const submitting = ref(false);
 const currentResult = ref<{ score: number; ai_comment: string } | null>(null);
 const finishing = ref(false);
+
+interface ChatMessage {
+  id: string;
+  role: 'assistant' | 'user' | 'system';
+  content: string;
+  meta?: string;
+  score?: number;
+  comment?: string;
+  questionId?: string;
+}
+
+const messages = ref<ChatMessage[]>([]);
+const chatScroll = ref<HTMLElement | null>(null);
 
 const QUESTION_SECONDS = 5 * 60;
 const timeLeft = ref(QUESTION_SECONDS);
@@ -157,6 +170,80 @@ function startTimer() {
   }, 1000);
 }
 
+function scrollChatToBottom() {
+  void nextTick(() => {
+    if (chatScroll.value) {
+      chatScroll.value.scrollTop = chatScroll.value.scrollHeight;
+    }
+  });
+}
+
+function pushQuestionMessage(question: InterviewQuestion) {
+  messages.value.push({
+    id: `assistant-${question.interview_question_id}`,
+    role: 'assistant',
+    content: question.stem,
+    meta: `第 ${question.question_order} 题${question.dimension_name ? ` · ${question.dimension_name}` : ''}`,
+    questionId: question.interview_question_id,
+  });
+}
+
+function pushAnswerFeedback(question: InterviewQuestion, answer: string) {
+  messages.value.push({
+    id: `user-${question.interview_question_id}`,
+    role: 'user',
+    content: answer,
+  });
+  messages.value.push({
+    id: `feedback-${question.interview_question_id}`,
+    role: 'assistant',
+    content: question.ai_comment || '本题已完成评分。',
+    meta: '面试官点评',
+    score: question.score ?? 0,
+    comment: question.ai_comment ?? undefined,
+    questionId: question.interview_question_id,
+  });
+  scrollChatToBottom();
+}
+
+function buildChatMessages() {
+  messages.value = [];
+  for (const question of questions.value) {
+    if (question.answered_at) {
+      pushQuestionMessage(question);
+      if (question.student_answer) {
+        messages.value.push({
+          id: `user-${question.interview_question_id}`,
+          role: 'user',
+          content: question.student_answer,
+        });
+      }
+      messages.value.push({
+        id: `feedback-${question.interview_question_id}`,
+        role: 'assistant',
+        content: question.ai_comment || '本题已完成评分。',
+        meta: '面试官点评',
+        score: question.score ?? 0,
+        comment: question.ai_comment ?? undefined,
+        questionId: question.interview_question_id,
+      });
+      continue;
+    }
+    if (question.interview_question_id === currentQuestion.value?.interview_question_id) {
+      pushQuestionMessage(question);
+    }
+    break;
+  }
+  if (currentIndex.value < 0 && totalCount.value > 0) {
+    messages.value.push({
+      id: 'system-all-answered',
+      role: 'system',
+      content: '所有题目已作答，生成报告后可查看六维能力分析。',
+    });
+  }
+  scrollChatToBottom();
+}
+
 async function loadConfig() {
   loading.value = true;
   error.value = null;
@@ -253,6 +340,7 @@ async function start() {
     currentResult.value = null;
     mode.value = 'session';
     if (currentIndex.value >= 0) startTimer();
+    buildChatMessages();
     if (config.value) config.value.quota = result.quota;
   } catch (e) {
     ElMessage.error(e instanceof Error ? e.message : '开始面试失败');
@@ -275,6 +363,7 @@ async function resume(sessionId: string) {
     currentResult.value = null;
     mode.value = 'session';
     if (currentIndex.value >= 0) startTimer();
+    buildChatMessages();
   } catch (e) {
     ElMessage.error(e instanceof Error ? e.message : '恢复面试失败');
   }
@@ -301,6 +390,8 @@ async function submitAnswer() {
     currentQuestion.value.answered_at = result.answered_at;
     currentQuestion.value.graded_at = result.graded_at;
     currentResult.value = { score: result.score, ai_comment: result.ai_comment };
+    pushAnswerFeedback(currentQuestion.value, text);
+    answerText.value = '';
     stopTimer();
     if (sessionDetail.value) sessionDetail.value.quota = result.quota;
     if (config.value) config.value.quota = result.quota;
@@ -319,6 +410,8 @@ function nextQuestion() {
       answerText.value = '';
       currentResult.value = null;
       startTimer();
+      pushQuestionMessage(questions.value[i]);
+      scrollChatToBottom();
       return;
     }
   }
@@ -328,12 +421,20 @@ function nextQuestion() {
     answerText.value = '';
     currentResult.value = null;
     startTimer();
+    pushQuestionMessage(questions.value[firstUnanswered]);
+    scrollChatToBottom();
     return;
   }
   currentIndex.value = -1;
   currentResult.value = null;
   answerText.value = '';
   stopTimer();
+  messages.value.push({
+    id: 'system-all-answered',
+    role: 'system',
+    content: '所有题目已作答，生成报告后可查看六维能力分析。',
+  });
+  scrollChatToBottom();
 }
 
 async function finish() {
@@ -359,7 +460,8 @@ async function finish() {
       ElMessage.success('面试报告已生成');
     } else {
       ElMessage.info(result.message);
-      mode.value = 'config';
+      backToConfig();
+      return;
     }
     await Promise.all([loadHistory(), loadReports()]);
   } catch (e) {
@@ -385,7 +487,21 @@ function backToConfig() {
   report.value = null;
   currentResult.value = null;
   answerText.value = '';
+  messages.value = [];
   void loadConfig();
+}
+
+async function exitInterview() {
+  try {
+    await ElMessageBox.confirm(
+      '当前面试进度已保存，下次可从面试记录继续。确定退出面试吗？',
+      '退出面试',
+      { type: 'warning', confirmButtonText: '确认退出', cancelButtonText: '继续面试' },
+    );
+  } catch {
+    return;
+  }
+  backToConfig();
 }
 
 onMounted(() => {
@@ -398,7 +514,59 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="container interview-page">
+  <div class="interview-shell">
+    <header class="interview-site-bar">
+      <div class="container interview-site-inner">
+        <div class="interview-brand">
+          <span class="interview-brand-mark">☁</span>
+          <span>
+            云枢智学
+            <small>AI INTERVIEW</small>
+          </span>
+        </div>
+        <div class="interview-bar-context">
+          <template v-if="mode === 'session' && sessionDetail">
+            <b>{{ sessionDetail.session.subject_name }}</b>
+            <el-tag size="small" effect="plain">
+              {{ difficultyLabel(sessionDetail.session.difficulty) }}
+            </el-tag>
+            <span>{{ sessionDetail.session.question_count }} 题</span>
+            <span class="bar-divider">·</span>
+            <span>{{ allAnswered ? '已完成全部题目' : `已作答 ${answeredCount} / ${totalCount}` }}</span>
+          </template>
+          <template v-else-if="mode === 'report' && report">
+            <b>{{ report.subject_name }}</b>
+            <el-tag size="small" effect="plain">{{ difficultyLabel(report.difficulty) }}</el-tag>
+            <span>面试报告</span>
+          </template>
+          <template v-else>
+            <b>AI 模拟面试</b>
+            <span>文本作答 · 本地模拟评分</span>
+          </template>
+        </div>
+        <div class="interview-bar-actions">
+          <button
+            v-if="mode === 'session'"
+            class="exit-interview"
+            type="button"
+            @click="exitInterview"
+          >
+            退出面试
+          </button>
+          <button
+            v-else-if="mode === 'report'"
+            class="exit-interview"
+            type="button"
+            @click="backToConfig"
+          >
+            返回面试首页
+          </button>
+          <router-link v-else to="/" class="exit-interview exit-link">返回首页</router-link>
+        </div>
+      </div>
+    </header>
+
+    <main class="container interview-page" :class="{ 'session-mode': mode === 'session' }">
     <div v-if="loading" class="state-card">
       <el-skeleton :rows="6" animated />
     </div>
@@ -634,79 +802,82 @@ onUnmounted(() => {
     </template>
 
     <template v-else-if="mode === 'session' && sessionDetail">
-      <div class="session-top">
-        <button class="back-btn" type="button" @click="backToConfig">← 返回面试首页</button>
-        <div class="session-title">
-          <b>{{ sessionDetail.session.subject_name }}</b>
-          <el-tag size="small" effect="plain">{{ difficultyLabel(sessionDetail.session.difficulty) }}</el-tag>
-          <span>{{ sessionDetail.session.question_count }} 题</span>
+      <div class="interview-chat-layout">
+        <div class="chat-progress">
+          <i :style="{ width: `${currentProgress}%` }" />
         </div>
-        <div class="session-count">
-          {{ allAnswered ? '已完成全部题目' : `已作答 ${answeredCount} / ${totalCount}` }}
-        </div>
-      </div>
-      <div class="progress-line">
-        <div class="progress-bar" :style="{ width: `${currentProgress}%` }" />
-      </div>
-
-      <div v-if="allAnswered && !currentResult" class="finish-card">
-        <div class="finish-icon">🎉</div>
-        <h2>所有题目已作答</h2>
-        <p>点击结束面试，生成 6 维能力报告。</p>
-        <div class="finish-actions">
-          <el-button @click="backToConfig">稍后再看</el-button>
-          <el-button type="primary" :loading="finishing" @click="finish">结束面试并生成报告</el-button>
-        </div>
-      </div>
-
-      <template v-else-if="currentQuestion">
-        <div class="question-card">
-          <div class="question-tags">
-            <el-tag size="small" effect="plain">第 {{ currentIndex + 1 }} 题</el-tag>
-            <el-tag v-if="currentQuestion.dimension_name" size="small" effect="plain">
-              {{ currentQuestion.dimension_name }}
-            </el-tag>
-            <span class="question-score">满分 10 分</span>
-            <span
-              v-if="!currentResult"
-              class="timer"
-              :class="{ overdue: timeLeft === 0 }"
+        <div ref="chatScroll" class="chat-scroll">
+          <div class="chat-scroll-inner">
+            <div class="chat-date">云枢 AI 面试</div>
+            <div
+              v-for="message in messages"
+              :key="message.id"
+              class="chat-message"
+              :class="message.role"
             >
-              {{ timeLeft === 0 ? '已超时 · 可继续作答' : `剩余 ${formatTime(timeLeft)}` }}
-            </span>
-          </div>
-          <h2 class="question-stem">{{ currentQuestion.stem }}</h2>
-          <textarea
-            v-model="answerText"
-            :disabled="!!currentResult"
-            class="answer-input"
-            maxlength="5000"
-            placeholder="请用文字回答，建议结合概念、原理、流程和项目经验展开"
-          />
-          <div class="answer-hint">当前为文本作答；评分使用本地模拟，提交后显示得分与评语。</div>
-
-          <div v-if="currentResult" class="feedback">
-            <div class="feedback-head">
-              <span>本题得分</span>
-              <b>{{ currentResult.score }} / 10</b>
+              <template v-if="message.role === 'assistant'">
+                <div class="chat-avatar">AI</div>
+                <div class="chat-bubble assistant-bubble">
+                  <div v-if="message.meta" class="chat-meta">{{ message.meta }}</div>
+                  <div class="chat-text">{{ message.content }}</div>
+                  <div v-if="message.score != null" class="chat-feedback-actions">
+                    <span class="chat-score">{{ message.score }} / 10</span>
+                  </div>
+                </div>
+              </template>
+              <div v-else-if="message.role === 'user'" class="chat-bubble user-bubble">
+                {{ message.content }}
+              </div>
+              <div v-else class="chat-system">{{ message.content }}</div>
             </div>
-            <div class="feedback-comment">{{ currentResult.ai_comment }}</div>
-            <el-button type="primary" @click="nextQuestion">
-              {{ allAnswered ? '查看完成状态' : '下一题' }}
-            </el-button>
-          </div>
-          <div v-else class="submit-row">
-            <el-button type="primary" size="large" :loading="submitting" @click="submitAnswer">
-              提交回答
-            </el-button>
           </div>
         </div>
 
-        <div class="session-footer">
-          <el-button :loading="finishing" @click="finish">提前结束面试</el-button>
-          <span class="muted">已作答 {{ answeredCount }} 题；结束后将根据已作答题目生成报告</span>
+        <div class="chat-composer">
+          <div class="chat-composer-inner">
+            <div v-if="currentIndex >= 0 && !currentResult" class="composer-box">
+              <textarea
+                v-model="answerText"
+                :disabled="submitting"
+                maxlength="5000"
+                placeholder="输入你的回答，建议结合概念、原理、流程和项目经验展开"
+                @keydown.enter.exact.prevent="submitAnswer"
+              />
+              <div class="composer-bar">
+                <div class="composer-tools">
+                  <span
+                    class="composer-timer"
+                    :class="{ overdue: timeLeft === 0 }"
+                  >
+                    {{ timeLeft === 0 ? '已超时 · 可继续作答' : `剩余 ${formatTime(timeLeft)}` }}
+                  </span>
+                  <span class="composer-hint">Enter 发送 · Shift+Enter 换行</span>
+                </div>
+                <el-button type="primary" :loading="submitting" @click="submitAnswer">
+                  发送
+                </el-button>
+              </div>
+            </div>
+            <div v-else-if="allAnswered" class="composer-finish">
+              <div>
+                <b>所有题目已作答</b>
+                <span>生成报告后可查看六维能力分析</span>
+              </div>
+              <el-button type="primary" :loading="finishing" @click="finish">
+                生成面试报告
+              </el-button>
+            </div>
+            <div v-else class="composer-next">
+              <span>本题评分已生成</span>
+              <el-button type="primary" @click="nextQuestion">继续下一题</el-button>
+            </div>
+            <div class="composer-footer">
+              <button type="button" class="early-finish" @click="finish">提前结束面试</button>
+              <span>已作答 {{ answeredCount }} / {{ totalCount }} 题</span>
+            </div>
+          </div>
         </div>
-      </template>
+      </div>
     </template>
 
     <template v-else-if="mode === 'report' && report">
@@ -883,12 +1054,319 @@ onUnmounted(() => {
         <el-button type="primary" @click="backToConfig">再面一次</el-button>
       </div>
     </template>
+    </main>
   </div>
 </template>
 
 <style scoped>
+.interview-shell {
+  min-height: 100vh;
+  background: var(--ys-bg);
+}
+.interview-site-bar {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  border-bottom: 1px solid #e9ecf3;
+  background: rgba(255, 255, 255, 0.9);
+  backdrop-filter: saturate(180%) blur(12px);
+}
+.interview-site-inner {
+  min-height: 64px;
+  display: flex;
+  align-items: center;
+  gap: 22px;
+}
+.interview-brand {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex: 0 0 auto;
+  color: var(--ys-text);
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+.interview-brand small {
+  display: block;
+  color: #b1b7c6;
+  font-size: 8px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+}
+.interview-brand-mark {
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  background: linear-gradient(135deg, #eef0ff, #ede9fe);
+  color: #6366f1;
+  font-size: 16px;
+}
+.interview-bar-context {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+  color: #9aa1b2;
+  font-size: 11.5px;
+}
+.interview-bar-context b {
+  color: var(--ys-text-2);
+  font-size: 13px;
+}
+.bar-divider {
+  color: #d3d7e1;
+}
+.interview-bar-actions {
+  margin-left: auto;
+  flex: 0 0 auto;
+}
+.exit-interview {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 7px 12px;
+  border: 1px solid #e7eaf2;
+  border-radius: 9px;
+  background: #fff;
+  color: #7b8296;
+  font-size: 12px;
+  text-decoration: none;
+  cursor: pointer;
+}
+.exit-interview:hover {
+  border-color: #c7d2fe;
+  color: var(--ys-primary);
+  background: #fafbff;
+}
 .interview-page {
-  padding: 34px 0 10px;
+  padding: 30px 0 40px;
+}
+.interview-page.session-mode {
+  height: calc(100vh - 64px);
+  padding: 0 0 14px;
+  display: flex;
+  flex-direction: column;
+}
+.interview-chat-layout {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.chat-progress {
+  height: 4px;
+  margin: 10px 0 0;
+  overflow: hidden;
+  border-radius: 999px;
+  background: #e9ecf5;
+}
+.chat-progress i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #6366f1, #a78bfa);
+  transition: width 0.3s ease;
+}
+.chat-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px 6px 10px;
+  scroll-behavior: smooth;
+}
+.chat-scroll-inner {
+  max-width: 880px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.chat-date {
+  margin-bottom: 2px;
+  color: #b1b7c6;
+  font-size: 10px;
+  text-align: center;
+}
+.chat-message {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+.chat-message.user {
+  justify-content: flex-end;
+}
+.chat-message.system {
+  justify-content: center;
+}
+.chat-avatar {
+  width: 32px;
+  height: 32px;
+  flex: 0 0 32px;
+  display: grid;
+  place-items: center;
+  margin-top: 2px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #6366f1, #a78bfa);
+  color: #fff;
+  font-size: 9px;
+  font-weight: 800;
+  box-shadow: 0 4px 10px rgba(99, 102, 241, 0.22);
+}
+.chat-bubble {
+  max-width: min(78%, 720px);
+  padding: 12px 14px;
+  border-radius: 4px 16px 16px 16px;
+  font-size: 13px;
+  line-height: 1.75;
+}
+.assistant-bubble {
+  border: 1px solid #e9ecf3;
+  background: #fff;
+  color: var(--ys-text-2);
+  box-shadow: 0 3px 12px rgba(31, 45, 61, 0.035);
+}
+.user-bubble {
+  max-width: min(70%, 620px);
+  border-radius: 16px 4px 16px 16px;
+  background: linear-gradient(135deg, #6366f1, #7c3aed);
+  color: #fff;
+  white-space: pre-wrap;
+}
+.chat-meta {
+  margin-bottom: 5px;
+  color: #9aa1b2;
+  font-size: 10px;
+}
+.chat-text {
+  white-space: pre-wrap;
+}
+.chat-feedback-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 9px;
+  padding-top: 8px;
+  border-top: 1px solid #f0f2f6;
+}
+.chat-score {
+  color: #6366f1;
+  font-size: 12px;
+  font-weight: 700;
+}
+.chat-system {
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: #eef0f6;
+  color: #7b8296;
+  font-size: 10.5px;
+}
+.chat-composer {
+  flex: 0 0 auto;
+  background: var(--ys-bg);
+}
+.chat-composer-inner {
+  max-width: 880px;
+  margin: 0 auto;
+  padding-top: 10px;
+  border-top: 1px solid #e9ecf3;
+}
+.composer-box {
+  padding: 10px 12px;
+  border: 1px solid #dfe4ef;
+  border-radius: 14px;
+  background: #fff;
+  box-shadow: 0 4px 16px rgba(31, 45, 61, 0.04);
+}
+.composer-box textarea {
+  width: 100%;
+  min-height: 52px;
+  max-height: 130px;
+  padding: 0;
+  resize: none;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--ys-text);
+  font-family: inherit;
+  font-size: 13.5px;
+  line-height: 1.65;
+}
+.composer-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 6px;
+}
+.composer-tools {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.composer-timer {
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: #f2f4f9;
+  color: #7b8296;
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+}
+.composer-timer.overdue {
+  background: #fff7ed;
+  color: #b45309;
+}
+.composer-hint {
+  color: #b1b7c6;
+  font-size: 9.5px;
+}
+.composer-next,
+.composer-finish {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 12px 14px;
+  border: 1px solid #e9ecf3;
+  border-radius: 12px;
+  background: #fff;
+}
+.composer-next span {
+  color: #7b8296;
+  font-size: 12px;
+}
+.composer-finish b {
+  display: block;
+  font-size: 13px;
+}
+.composer-finish span {
+  display: block;
+  margin-top: 3px;
+  color: #9aa1b2;
+  font-size: 10.5px;
+}
+.composer-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 2px 0;
+  color: #b1b7c6;
+  font-size: 10px;
+}
+.early-finish {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #9aa1b2;
+  font-size: 10.5px;
+  cursor: pointer;
+}
+.early-finish:hover {
+  color: #b91c1c;
 }
 .state-card {
   padding: 40px 24px;
@@ -1493,6 +1971,22 @@ onUnmounted(() => {
   margin-top: 18px;
 }
 @media (max-width: 900px) {
+  .interview-site-inner {
+    min-height: auto;
+    flex-wrap: wrap;
+    gap: 8px 14px;
+    padding: 11px 0;
+  }
+  .interview-bar-context {
+    order: 3;
+    width: 100%;
+  }
+  .interview-page.session-mode {
+    height: calc(100vh - 112px);
+  }
+  .chat-bubble {
+    max-width: 85%;
+  }
   .start-form {
     grid-template-columns: 1fr;
   }
@@ -1513,6 +2007,20 @@ onUnmounted(() => {
   }
 }
 @media (max-width: 560px) {
+  .interview-page.session-mode {
+    height: calc(100vh - 138px);
+  }
+  .chat-bubble {
+    max-width: 88%;
+  }
+  .chat-avatar {
+    width: 28px;
+    height: 28px;
+    flex-basis: 28px;
+  }
+  .composer-hint {
+    display: none;
+  }
   .page-head,
   .report-head,
   .start-actions,

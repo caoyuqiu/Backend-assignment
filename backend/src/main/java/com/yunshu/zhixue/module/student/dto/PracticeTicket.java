@@ -13,6 +13,7 @@ public record PracticeTicket(
         Long stageId,
         String mode,
         List<Long> questionIds,
-        Instant expiresAt
+        Instant expiresAt,
+        String draftKey
 ) {
 }

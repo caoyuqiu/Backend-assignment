@@ -41,6 +41,7 @@ import com.yunshu.zhixue.module.student.mapper.StudentPracticeAttemptMapper;
 import com.yunshu.zhixue.module.student.mapper.StudentPracticedQuestionMapper;
 import com.yunshu.zhixue.module.student.vo.AppealBriefVO;
 import com.yunshu.zhixue.module.student.vo.PracticeAnswerDetailVO;
+import com.yunshu.zhixue.module.student.vo.PracticeAnswerStateVO;
 import com.yunshu.zhixue.module.student.vo.PracticeGradeVO;
 import com.yunshu.zhixue.module.student.vo.PracticeHitPointVO;
 import com.yunshu.zhixue.module.student.vo.PracticeQuestionOptionVO;
@@ -111,6 +112,7 @@ import java.util.stream.Collectors;
 public class StudentPracticeService {
 
     private static final String TICKET_KEY_PREFIX = "ys:practice:ticket:";
+    private static final String DRAFT_KEY_PREFIX = "ys:practice:draft:";
     private static final Duration TICKET_TTL = Duration.ofDays(7);
     private static final ZoneId BUSINESS_ZONE = ZoneId.of("Asia/Shanghai");
     private static final int SHORT_ANSWER_DAILY_LIMIT = 50;
@@ -133,6 +135,24 @@ public class StudentPracticeService {
     private final StringRedisTemplate redis;
     private final ObjectMapper objectMapper;
 
+    private record PracticeDraft(
+            Long studentId,
+            String mode,
+            Long subjectId,
+            Long stageId,
+            Long dimensionId,
+            Long questionId,
+            String clientSessionKey,
+            String practiceTicket,
+            List<Long> questionIds,
+            long startedAtMs,
+            Map<Long, DraftAnswer> answers
+    ) {
+    }
+
+    private record DraftAnswer(Object answer, PracticeGradeVO result) {
+    }
+
     public PracticeStartVO start(Long studentId, PracticeStartRequest request) {
         String mode = request.getMode() == null ? "" : request.getMode().trim();
         if (!Set.of("sequence", "random", "wrong_review", "single_wrong").contains(mode)) {
@@ -145,6 +165,16 @@ public class StudentPracticeService {
         }
         if (clientSessionKey.length() > 64) {
             throw new BizException(ErrorCode.VALIDATION_ERROR, "client_session_key 过长");
+        }
+
+        String draftKey = draftKey(studentId, mode, request.getStageId(), request.getSubjectId(),
+                request.getDimensionId(), request.getQuestionId());
+        PracticeDraft existingDraft = loadDraft(draftKey);
+        if (existingDraft != null) {
+            PracticeStartVO resumed = resumeDraft(existingDraft, draftKey);
+            if (resumed != null) {
+                return resumed;
+            }
         }
 
         Stage stage = null;
@@ -215,16 +245,19 @@ public class StudentPracticeService {
         }
 
         List<PracticeQuestionVO> questionVOs = questionVOs(questions);
+        Instant startedAt = Instant.now();
         String ticketValue = UUID.randomUUID().toString().replace("-", "");
-        Instant expiresAt = Instant.now().plus(TICKET_TTL);
+        Instant expiresAt = startedAt.plus(TICKET_TTL);
+        List<Long> questionIds = questions.stream().map(Question::getId).toList();
         PracticeTicket ticket = new PracticeTicket(
                 studentId,
                 clientSessionKey,
                 subjectId,
                 stage == null ? null : stage.getId(),
                 mode,
-                questions.stream().map(Question::getId).toList(),
-                expiresAt
+                questionIds,
+                expiresAt,
+                draftKey
         );
         try {
             redis.opsForValue().set(TICKET_KEY_PREFIX + ticketValue,
@@ -232,9 +265,23 @@ public class StudentPracticeService {
         } catch (Exception e) {
             throw new BizException(ErrorCode.INTERNAL_ERROR, "练习票据创建失败");
         }
+        saveDraft(new PracticeDraft(
+                studentId,
+                mode,
+                subjectId,
+                stage == null ? null : stage.getId(),
+                request.getDimensionId(),
+                request.getQuestionId(),
+                clientSessionKey,
+                ticketValue,
+                questionIds,
+                startedAt.toEpochMilli(),
+                Map.of()
+        ), draftKey);
         return new PracticeStartVO(ticketValue, clientSessionKey, mode,
-                idString(subjectId), stage == null ? null : String.valueOf(stage.getId()), expiresAt,
-                startIndex, practicedCount, questions.size(), quota(studentId), questionVOs);
+                idString(subjectId), stage == null ? null : String.valueOf(stage.getId()),
+                startedAt, expiresAt, startIndex, practicedCount, questions.size(),
+                quota(studentId), questionVOs, List.of());
     }
 
     public PracticeQuotaVO quota(Long studentId) {
@@ -242,6 +289,146 @@ public class StudentPracticeService {
         long used = value(gradingMapper.countQuotaUsed(studentId, today));
         return new PracticeQuotaVO(today.toString(), SHORT_ANSWER_DAILY_LIMIT, used,
                 Math.max(0, SHORT_ANSWER_DAILY_LIMIT - used));
+    }
+
+    private void deleteStageDrafts(Long studentId, Long stageId) {
+        for (String mode : List.of("sequence", "random")) {
+            Set<String> keys = redis.keys(DRAFT_KEY_PREFIX + studentId + ":" + mode
+                    + ":stage:" + stageId + ":*");
+            if (keys != null && !keys.isEmpty()) {
+                redis.delete(keys);
+            }
+        }
+    }
+
+    private String draftKey(Long studentId, String mode, Long stageId, Long subjectId,
+                            Long dimensionId, Long questionId) {
+        String scope;
+        if ("sequence".equals(mode) || "random".equals(mode)) {
+            scope = "stage:" + stageId + ":dimension:" + (dimensionId == null ? "all" : dimensionId);
+        } else if ("wrong_review".equals(mode)) {
+            scope = "subject:" + (subjectId == null ? "all" : subjectId);
+        } else {
+            scope = "question:" + questionId;
+        }
+        return DRAFT_KEY_PREFIX + studentId + ":" + mode + ":" + scope;
+    }
+
+    private PracticeDraft loadDraft(String key) {
+        String json = redis.opsForValue().get(key);
+        if (json == null) {
+            return null;
+        }
+        try {
+            return objectMapper.readValue(json, PracticeDraft.class);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private void saveDraft(PracticeDraft draft, String key) {
+        try {
+            redis.opsForValue().set(key, objectMapper.writeValueAsString(draft), TICKET_TTL);
+        } catch (Exception e) {
+            throw new BizException(ErrorCode.INTERNAL_ERROR, "练习进度保存失败");
+        }
+    }
+
+    private PracticeStartVO resumeDraft(PracticeDraft draft, String key) {
+        if (draft.questionIds() == null || draft.questionIds().isEmpty()) {
+            redis.delete(key);
+            return null;
+        }
+        Map<Long, Question> questionMap = questionMapper.selectBatchIds(draft.questionIds()).stream()
+                .filter(question -> "published".equals(question.getStatus()))
+                .collect(Collectors.toMap(Question::getId, Function.identity()));
+        List<Question> questions = new ArrayList<>();
+        for (Long questionId : draft.questionIds()) {
+            Question question = questionMap.get(questionId);
+            if (question == null) {
+                redis.delete(key);
+                return null;
+            }
+            questions.add(question);
+        }
+        Instant expiresAt = Instant.now().plus(TICKET_TTL);
+        String ticketValue = UUID.randomUUID().toString().replace("-", "");
+        PracticeTicket ticket = new PracticeTicket(
+                draft.studentId(),
+                draft.clientSessionKey(),
+                draft.subjectId(),
+                draft.stageId(),
+                draft.mode(),
+                draft.questionIds(),
+                expiresAt,
+                key
+        );
+        try {
+            redis.opsForValue().set(TICKET_KEY_PREFIX + ticketValue,
+                    objectMapper.writeValueAsString(ticket), TICKET_TTL);
+        } catch (Exception e) {
+            throw new BizException(ErrorCode.INTERNAL_ERROR, "练习票据创建失败");
+        }
+        Map<Long, DraftAnswer> answers = draft.answers() == null ? Map.of() : draft.answers();
+        int startIndex = 0;
+        for (int i = 0; i < draft.questionIds().size(); i++) {
+            if (!answers.containsKey(draft.questionIds().get(i))) {
+                startIndex = i;
+                break;
+            }
+            startIndex = i;
+        }
+        List<PracticeAnswerStateVO> answerStates = new ArrayList<>();
+        for (Long questionId : draft.questionIds()) {
+            DraftAnswer answer = answers.get(questionId);
+            if (answer != null) {
+                answerStates.add(new PracticeAnswerStateVO(
+                        String.valueOf(questionId), answer.answer(), answer.result()));
+            }
+        }
+        long practicedCount = draft.stageId() == null ? 0
+                : value(practicedQuestionMapper.countByStudentAndStage(
+                        draft.studentId(), draft.stageId()));
+        PracticeDraft updated = new PracticeDraft(
+                draft.studentId(), draft.mode(), draft.subjectId(), draft.stageId(),
+                draft.dimensionId(), draft.questionId(), draft.clientSessionKey(), ticketValue,
+                draft.questionIds(), draft.startedAtMs(), answers
+        );
+        saveDraft(updated, key);
+        return new PracticeStartVO(
+                ticketValue,
+                draft.clientSessionKey(),
+                draft.mode(),
+                idString(draft.subjectId()),
+                idString(draft.stageId()),
+                Instant.ofEpochMilli(draft.startedAtMs()),
+                expiresAt,
+                startIndex,
+                (int) practicedCount,
+                questions.size(),
+                quota(draft.studentId()),
+                questionVOs(questions),
+                answerStates
+        );
+    }
+
+    private void saveDraftAnswer(PracticeTicket ticket, Long questionId, Object answer,
+                                 PracticeGradeVO result) {
+        if (ticket.draftKey() == null) {
+            return;
+        }
+        PracticeDraft draft = loadDraft(ticket.draftKey());
+        if (draft == null) {
+            return;
+        }
+        Map<Long, DraftAnswer> answers = new LinkedHashMap<>(
+                draft.answers() == null ? Map.of() : draft.answers());
+        answers.put(questionId, new DraftAnswer(answer, result));
+        saveDraft(new PracticeDraft(
+                draft.studentId(), draft.mode(), draft.subjectId(), draft.stageId(),
+                draft.dimensionId(), draft.questionId(), draft.clientSessionKey(),
+                draft.practiceTicket(), draft.questionIds(), draft.startedAtMs(), answers
+        ), ticket.draftKey());
     }
 
     private List<Question> wrongReviewQuestions(Long studentId, String mode, PracticeStartRequest request,
@@ -327,6 +514,7 @@ public class StudentPracticeService {
         if (stageMapper.selectById(stageId) == null) {
             throw new BizException(ErrorCode.STAGE_NOT_FOUND);
         }
+        deleteStageDrafts(studentId, stageId);
         int resetCount = practicedQuestionMapper.deleteByStudentAndStage(studentId, stageId);
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("stage_id", String.valueOf(stageId));
@@ -394,7 +582,13 @@ public class StudentPracticeService {
                     quota, false, null, false);
         }
         recordProgress(studentId, question.getId(), Boolean.TRUE.equals(result.isCorrect()));
-        recordAttempt(studentId, clientSessionKey, question, result, shortAnswerGradingId);
+        boolean attemptCreated = recordAttempt(studentId, clientSessionKey, question, result,
+                shortAnswerGradingId);
+        if (attemptCreated && "graded".equals(result.gradingStatus())) {
+            updateWrongQuestion(studentId, question.getId(),
+                    Boolean.TRUE.equals(result.isCorrect()), LocalDateTime.now(ZoneOffset.UTC));
+        }
+        saveDraftAnswer(ticket, question.getId(), request.getAnswer(), result);
         return result;
     }
 
@@ -646,10 +840,19 @@ public class StudentPracticeService {
     /**
      * 记录逐次有效作答，供能力中心统计；无效判分不进入能力统计。
      */
-    private void recordAttempt(Long studentId, String clientSessionKey, Question question,
-                               PracticeGradeVO result, Long shortAnswerGradingId) {
+    private boolean hasAttempt(Long studentId, String clientSessionKey, Long questionId) {
+        Long count = practiceAttemptMapper.selectCount(
+                new LambdaQueryWrapper<StudentPracticeAttempt>()
+                        .eq(StudentPracticeAttempt::getStudentId, studentId)
+                        .eq(StudentPracticeAttempt::getClientSessionKey, clientSessionKey)
+                        .eq(StudentPracticeAttempt::getQuestionId, questionId));
+        return count != null && count > 0;
+    }
+
+    private boolean recordAttempt(Long studentId, String clientSessionKey, Question question,
+                                  PracticeGradeVO result, Long shortAnswerGradingId) {
         if (question.getDimensionId() == null || !"graded".equals(result.gradingStatus())) {
-            return;
+            return false;
         }
         Long existing = practiceAttemptMapper.selectCount(
                 new LambdaQueryWrapper<StudentPracticeAttempt>()
@@ -657,7 +860,7 @@ public class StudentPracticeService {
                         .eq(StudentPracticeAttempt::getClientSessionKey, clientSessionKey)
                         .eq(StudentPracticeAttempt::getQuestionId, question.getId()));
         if (existing != null && existing > 0) {
-            return;
+            return false;
         }
         StudentPracticeAttempt attempt = new StudentPracticeAttempt();
         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
@@ -675,6 +878,7 @@ public class StudentPracticeService {
         attempt.setCreatedAt(now);
         attempt.setUpdatedAt(now);
         practiceAttemptMapper.insert(attempt);
+        return true;
     }
 
     @Transactional
@@ -828,7 +1032,8 @@ public class StudentPracticeService {
             }
             row.setQuestionSnapshot(snapshotJson(question, questionOptions, points, correctAnswer));
             answerRows.add(row);
-            if ("graded".equals(row.getGradingStatus())) {
+            if ("graded".equals(row.getGradingStatus()) && !hasAttempt(
+                    studentId, clientSessionKey, questionId)) {
                 updateWrongQuestion(studentId, questionId,
                         Integer.valueOf(1).equals(row.getIsCorrect()), now);
             }
@@ -863,6 +1068,9 @@ public class StudentPracticeService {
             event.setRelatedId(session.getId());
             event.setOccurredAt(completedAt);
             learningEventMapper.insert(event);
+        }
+        if (ticket.draftKey() != null) {
+            redis.delete(ticket.draftKey());
         }
         return new PracticeSubmissionVO(toSummary(session), false);
     }

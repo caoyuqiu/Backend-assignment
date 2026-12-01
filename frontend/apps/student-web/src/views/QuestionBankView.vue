@@ -11,6 +11,7 @@ import {
   type QuestionBankSubjectDetail,
 } from '@/api';
 import PageContainer from '@/components/PageContainer.vue';
+import WorkspaceShell from '@/components/WorkspaceShell.vue';
 
 const SUBJECT_ICONS: Record<string, string> = {
   '1': '🤖',
@@ -137,6 +138,11 @@ onMounted(() => {
 </script>
 
 <template>
+  <WorkspaceShell
+    module="题库中心"
+    eyebrow="QUESTION BANK"
+    :context="`${subjects.length} 个学科 · ${totalPublished} 道题`"
+  >
   <PageContainer title="题库中心" description="按学科与阶段进入练习，提交后即时判分">
     <div class="bank-tabs">
       <router-link to="/question-bank" class="bank-tab active">题库练习</router-link>
@@ -267,6 +273,7 @@ onMounted(() => {
       </template>
     </el-dialog>
   </PageContainer>
+  </WorkspaceShell>
 </template>
 
 <style scoped>

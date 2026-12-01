@@ -7,6 +7,7 @@ import {
   type AbilityOverview,
   type AbilityRecommendation,
 } from '@/api';
+import WorkspaceShell from '@/components/WorkspaceShell.vue';
 
 type SourceKey = 'composite' | 'practice' | 'interview';
 
@@ -217,7 +218,8 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="container ability-page">
+  <WorkspaceShell module="能力中心" eyebrow="ABILITY CENTER" context="六维能力画像">
+  <div class="ability-page">
     <div v-if="loading" class="state-card">
       <el-skeleton :rows="8" animated />
     </div>
@@ -505,6 +507,7 @@ onMounted(() => {
       </template>
     </el-drawer>
   </div>
+  </WorkspaceShell>
 </template>
 
 <style scoped>

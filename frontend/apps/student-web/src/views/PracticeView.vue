@@ -37,6 +37,7 @@ const index = ref(0);
 const result = ref<PracticeGrade | null>(null);
 const grading = ref(false);
 const finished = ref(false);
+const recordGenerated = ref(false);
 const submittedSession = ref<PracticeSessionSummary | null>(null);
 const history = ref<Array<{ question: PracticeQuestion; result: PracticeGrade; answer: unknown }>>([]);
 const clientSessionKey = ref('');
@@ -70,6 +71,20 @@ const stageName = computed(() => {
 });
 const currentQuestion = computed(() => practice.value?.questions[index.value] ?? null);
 const total = computed(() => practice.value?.questions.length ?? 0);
+const isLastQuestion = computed(() => index.value >= total.value - 1);
+const selectedMultipleKeys = computed(() =>
+  currentQuestion.value?.question_type === 'multiple_choice'
+    ? [...multipleAnswer.value].sort()
+    : [],
+);
+const missedMultipleKeys = computed(() => {
+  if (currentQuestion.value?.question_type !== 'multiple_choice' || !result.value) return [];
+  return correctKeys().filter((key) => !multipleAnswer.value.includes(key)).sort();
+});
+const wrongMultipleKeys = computed(() => {
+  if (currentQuestion.value?.question_type !== 'multiple_choice' || !result.value) return [];
+  return multipleAnswer.value.filter((key) => !correctKeys().includes(key)).sort();
+});
 const progressPercent = computed(() =>
   total.value ? Math.round(((index.value + (result.value ? 1 : 0)) * 100) / total.value) : 0,
 );
@@ -101,12 +116,39 @@ function resetAnswer() {
   shortAnswer.value = '';
 }
 
-function resetState(startIndex = 0) {
+function restoreAnswer(answer: unknown) {
+  resetAnswer();
+  if (!currentQuestion.value || answer == null) return;
+  if (currentQuestion.value.question_type === 'multiple_choice') {
+    multipleAnswer.value = Array.isArray(answer) ? answer.map(String) : [];
+  } else if (currentQuestion.value.question_type === 'true_false') {
+    booleanAnswer.value = typeof answer === 'boolean' ? answer : null;
+  } else if (currentQuestion.value.question_type === 'short_answer') {
+    shortAnswer.value = String(answer);
+  } else {
+    singleAnswer.value = String(answer);
+  }
+}
+
+function resetState(startIndex = 0, answers: PracticeStart['answers'] = []) {
   index.value = Math.max(0, startIndex);
   result.value = null;
   finished.value = false;
-  history.value = [];
-  resetAnswer();
+  recordGenerated.value = false;
+  submittedSession.value = null;
+  history.value = answers.flatMap((item) => {
+    const question = practice.value?.questions.find((entry) => entry.id === item.question_id);
+    return question ? [{ question, result: item.result, answer: item.answer }] : [];
+  });
+  const currentAnswer = history.value.find(
+    (item) => item.question.id === practice.value?.questions[index.value]?.id,
+  );
+  if (currentAnswer) {
+    result.value = currentAnswer.result;
+    restoreAnswer(currentAnswer.answer);
+  } else {
+    resetAnswer();
+  }
 }
 
 async function start() {
@@ -130,13 +172,35 @@ async function start() {
       payload.question_id = String(route.query.question_id);
     }
     practice.value = await startPractice(payload);
-    resetState(practice.value.start_index ?? 0);
+    clientSessionKey.value = practice.value.client_session_key;
+    startedAtMs.value = new Date(practice.value.started_at).getTime();
+    resetState(practice.value.start_index ?? 0, practice.value.answers ?? []);
   } catch (e) {
     error.value = e instanceof Error ? e.message : '练习加载失败';
     practice.value = null;
   } finally {
     loading.value = false;
   }
+}
+
+function navigateTo(targetIndex: number) {
+  if (!practice.value || targetIndex < 0 || targetIndex >= total.value) return;
+  index.value = targetIndex;
+  const entry = history.value.find(
+    (item) => item.question.id === practice.value?.questions[targetIndex]?.id,
+  );
+  result.value = entry?.result ?? null;
+  if (entry) {
+    restoreAnswer(entry.answer);
+  } else {
+    resetAnswer();
+  }
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+function previous() {
+  if (index.value <= 0) return;
+  navigateTo(index.value - 1);
 }
 
 function optionSelected(key: string) {
@@ -174,11 +238,25 @@ function optionClass(option: { key: string }) {
     currentQuestion.value?.question_type === 'multiple_choice'
       ? multipleAnswer.value.includes(option.key)
       : singleAnswer.value === option.key;
+  const multiple = currentQuestion.value?.question_type === 'multiple_choice';
   return {
-    correct,
+    correct: correct && (!multiple || selected),
+    missed: multiple && !selected && correct,
     wrong: selected && !correct,
     selected,
   };
+}
+
+function optionReviewStatus(optionKey: string): { label: string; type: string } | null {
+  if (!result.value || currentQuestion.value?.question_type !== 'multiple_choice') {
+    return null;
+  }
+  const correct = correctKeys().includes(optionKey);
+  const selected = multipleAnswer.value.includes(optionKey);
+  if (selected && correct) return { label: '已选 · 正确', type: 'ok' };
+  if (!selected && correct) return { label: '漏选', type: 'miss' };
+  if (selected && !correct) return { label: '错选', type: 'bad' };
+  return null;
 }
 
 function correctAnswerText(): string {
@@ -296,6 +374,9 @@ async function submit() {
     result.value = grade;
     if (practice.value) practice.value.short_answer_quota = grade.quota;
     history.value.push({ question: currentQuestion.value, result: grade, answer });
+    if (isLastQuestion.value) {
+      await createRecord();
+    }
   } catch (e) {
     ElMessage.error(e instanceof Error ? e.message : '判分失败');
   } finally {
@@ -303,47 +384,66 @@ async function submit() {
   }
 }
 
-async function finishPractice() {
-  if (!practice.value || submitting.value) return;
-  if (history.value.length !== total.value) {
-    ElMessage.warning('还有题目未完成，请逐题作答后交卷');
-    return;
+async function createRecord(): Promise<boolean> {
+  if (!practice.value || submitting.value) return false;
+  if (submittedSession.value) {
+    recordGenerated.value = true;
+    return true;
+  }
+  if (!history.value.length) {
+    ElMessage.warning('请至少完成一道题后再交卷');
+    return false;
   }
   submitting.value = true;
   try {
     const completedAt = new Date();
+    const answerMap = new Map(history.value.map((item) => [item.question.id, item]));
     const submission = await submitPractice({
       practice_ticket: practice.value.practice_ticket,
       client_session_key: clientSessionKey.value,
-      answers: history.value.map((item) => ({
-        question_id: item.question.id,
-        question_order: item.question.question_order,
-        answer: item.answer,
-        short_answer_grading_id: item.result.short_answer_grading_id,
-        answered_at: completedAt.toISOString(),
-      })),
+      answers: practice.value.questions.map((question) => {
+        const entry = answerMap.get(question.id);
+        return {
+          question_id: question.id,
+          question_order: question.question_order,
+          answer: entry?.answer ?? null,
+          short_answer_grading_id: entry?.result.short_answer_grading_id ?? null,
+          answered_at: entry ? completedAt.toISOString() : null,
+        };
+      }),
       started_at: new Date(startedAtMs.value).toISOString(),
       completed_at: completedAt.toISOString(),
       duration_seconds: Math.max(0, Math.round((completedAt.getTime() - startedAtMs.value) / 1000)),
     });
     submittedSession.value = submission.session;
-    finished.value = true;
+    recordGenerated.value = true;
+    return true;
   } catch (e) {
-    ElMessage.error(e instanceof Error ? e.message : '交卷失败');
+    ElMessage.error(e instanceof Error ? e.message : '交卷失败，可重试');
+    return false;
   } finally {
     submitting.value = false;
   }
 }
 
+function viewResults() {
+  if (!submittedSession.value) return;
+  finished.value = true;
+}
+
 async function next() {
   if (!result.value) return;
-  if (index.value >= total.value - 1) {
-    await finishPractice();
+  if (isLastQuestion.value) {
+    if (submittedSession.value || recordGenerated.value) {
+      viewResults();
+      return;
+    }
+    if (await createRecord()) {
+      viewResults();
+    }
     return;
   }
-  index.value += 1;
-  result.value = null;
-  resetAnswer();
+  navigateTo(index.value + 1);
 }
 
 async function restart() {
@@ -372,6 +472,19 @@ function backToBank() {
   void router.push('/question-bank');
 }
 
+async function exitPractice() {
+  try {
+    await ElMessageBox.confirm(
+      '当前练习进度已自动保存，下次进入可继续作答。确定退出练习吗？',
+      '退出练习',
+      { type: 'warning', confirmButtonText: '确认退出', cancelButtonText: '继续练习' },
+    );
+  } catch {
+    return;
+  }
+  backToBank();
+}
+
 onMounted(() => {
   if (!isWrongMode.value && !stageId.value) {
     error.value = '缺少阶段参数';
@@ -386,21 +499,33 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="container practice-page">
-    <div class="practice-top">
-      <button class="back-btn" type="button" @click="backToBank">← 返回题库</button>
-      <div class="practice-title">
-        <span>{{ stageName }}</span>
-        <el-tag size="small" effect="plain">{{ modeLabel }}</el-tag>
-        <el-tag v-if="practice" size="small" effect="plain" type="info">
-          简答额度 {{ practice.short_answer_quota.remaining }} / {{ practice.short_answer_quota.daily_limit }}
-        </el-tag>
+  <div class="practice-shell">
+    <header class="practice-bar">
+      <div class="container practice-bar-inner">
+        <div class="practice-brand">
+          <span class="practice-brand-mark">☁</span>
+          <span>
+            云枢智学
+            <small>PRACTICE</small>
+          </span>
+        </div>
+        <div class="practice-title">
+          <span>{{ stageName }}</span>
+          <el-tag size="small" effect="plain">{{ modeLabel }}</el-tag>
+          <el-tag v-if="practice" size="small" effect="plain" type="info">
+            简答额度 {{ practice.short_answer_quota.remaining }} / {{ practice.short_answer_quota.daily_limit }}
+          </el-tag>
+        </div>
+        <div class="practice-bar-right">
+          <div v-if="practice && !finished" class="practice-count">
+            第 {{ index + 1 }} / {{ total }} 题
+          </div>
+          <button class="exit-practice" type="button" @click="exitPractice">退出练习</button>
+        </div>
       </div>
-      <div v-if="practice && !finished" class="practice-count">
-        第 {{ index + 1 }} / {{ total }} 题
-      </div>
-    </div>
+    </header>
 
+    <main class="container practice-page">
     <div v-if="loading" class="state-card">
       <el-skeleton :rows="6" animated />
     </div>
@@ -477,6 +602,13 @@ onMounted(() => {
           >
             <span class="option-key">{{ option.key }}</span>
             <span class="option-content">{{ option.content }}</span>
+            <span
+              v-if="optionReviewStatus(option.key)"
+              class="option-review"
+              :class="optionReviewStatus(option.key)?.type"
+            >
+              {{ optionReviewStatus(option.key)?.label }}
+            </span>
           </button>
         </div>
 
@@ -514,6 +646,7 @@ onMounted(() => {
         </div>
 
         <div v-if="!result" class="submit-row">
+          <el-button v-if="index > 0" @click="previous">上一题</el-button>
           <el-button type="primary" size="large" :loading="grading" @click="submit">
             提交答案
           </el-button>
@@ -540,6 +673,18 @@ onMounted(() => {
           <div v-if="currentQuestion.question_type !== 'short_answer'" class="feedback-block">
             <div class="feedback-label">正确答案</div>
             <div class="feedback-value">{{ correctAnswerText() }}</div>
+            <div
+              v-if="currentQuestion.question_type === 'multiple_choice'"
+              class="multi-summary"
+            >
+              <span>你的选择：{{ selectedMultipleKeys.join('、') || '未选择' }}</span>
+              <span v-if="missedMultipleKeys.length" class="summary-miss">
+                漏选：{{ missedMultipleKeys.join('、') }}
+              </span>
+              <span v-if="wrongMultipleKeys.length" class="summary-wrong">
+                错选：{{ wrongMultipleKeys.join('、') }}
+              </span>
+            </div>
           </div>
 
           <div v-if="result.analysis" class="feedback-block">
@@ -582,15 +727,24 @@ onMounted(() => {
             <span v-else-if="result.appeal_submitted" class="appeal-submitted">申诉已提交，等待复核</span>
           </div>
 
-          <div class="submit-row">
+          <div class="feedback-actions">
+            <el-button v-if="index > 0" @click="previous">上一题</el-button>
             <el-button
               type="primary"
               size="large"
               :loading="submitting"
               @click="next"
             >
-              {{ index >= total - 1 ? '交卷并查看结果' : '下一题' }}
+              {{ isLastQuestion
+                ? recordGenerated
+                  ? '查看练习结果'
+                  : '交卷并查看结果'
+                : '下一题' }}
             </el-button>
+          </div>
+          <div v-if="recordGenerated" class="record-hint">
+            本阶段练习记录已生成
+            <el-button link type="primary" @click="viewResults">查看练习结果</el-button>
           </div>
         </div>
       </div>
@@ -615,43 +769,92 @@ onMounted(() => {
         </el-button>
       </template>
     </el-dialog>
+    </main>
   </div>
 </template>
 
 <style scoped>
-.practice-page {
-  padding: 30px 0 10px;
+.practice-shell {
+  min-height: 100vh;
+  background: var(--ys-bg);
 }
-.practice-top {
+.practice-bar {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  border-bottom: 1px solid #e9ecf3;
+  background: rgba(255, 255, 255, 0.9);
+  backdrop-filter: saturate(180%) blur(12px);
+}
+.practice-bar-inner {
+  height: 64px;
   display: flex;
   align-items: center;
-  gap: 16px;
-  margin-bottom: 16px;
+  gap: 22px;
 }
-.back-btn {
-  padding: 7px 12px;
-  border: 1px solid #e7eaf2;
-  border-radius: 9px;
-  background: #fff;
-  color: var(--ys-muted);
-  font-size: 12px;
-  cursor: pointer;
+.practice-brand {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex: 0 0 auto;
+  color: var(--ys-text);
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
 }
-.back-btn:hover {
+.practice-brand small {
+  display: block;
+  color: #b1b7c6;
+  font-size: 8px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+}
+.practice-brand-mark {
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  background: var(--ys-primary-soft);
   color: var(--ys-primary);
-  border-color: #c7d2fe;
+  font-size: 16px;
+}
+.practice-page {
+  padding: 30px 0 40px;
 }
 .practice-title {
   display: flex;
   align-items: center;
   gap: 9px;
+  min-width: 0;
   font-size: 15px;
   font-weight: 650;
 }
-.practice-count {
+.practice-bar-right {
+  display: flex;
+  align-items: center;
+  gap: 13px;
   margin-left: auto;
+  flex: 0 0 auto;
+}
+.practice-count {
+  margin-left: 0;
   color: var(--ys-muted);
   font-size: 12px;
+}
+.exit-practice {
+  padding: 7px 12px;
+  border: 1px solid #e7eaf2;
+  border-radius: 9px;
+  background: #fff;
+  color: #7b8296;
+  font-size: 12px;
+  cursor: pointer;
+}
+.exit-practice:hover {
+  border-color: #fca5a5;
+  color: #b91c1c;
+  background: #fff7f7;
 }
 .progress-line {
   height: 6px;
@@ -733,6 +936,10 @@ onMounted(() => {
   border-color: #6ee7b7;
   background: #ecfdf5;
 }
+.option-item.missed {
+  border-color: #fcd34d;
+  background: #fffbeb;
+}
 .option-item.wrong {
   border-color: #fca5a5;
   background: #fef2f2;
@@ -753,13 +960,39 @@ onMounted(() => {
   background: #d1fae5;
   color: #059669;
 }
+.option-item.missed .option-key {
+  background: #fef3c7;
+  color: #b45309;
+}
 .option-item.wrong .option-key {
   background: #fee2e2;
   color: #dc2626;
 }
 .option-content {
   flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
   line-height: 1.6;
+}
+.option-review {
+  flex: 0 0 auto;
+  padding: 3px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.option-review.ok {
+  background: #d1fae5;
+  color: #047857;
+}
+.option-review.miss {
+  background: #fef3c7;
+  color: #b45309;
+}
+.option-review.bad {
+  background: #fee2e2;
+  color: #b91c1c;
 }
 .short-answer {
   margin-top: 22px;
@@ -789,8 +1022,43 @@ onMounted(() => {
 }
 .submit-row {
   display: flex;
+  align-items: center;
   justify-content: flex-end;
+  gap: 10px;
   margin-top: 24px;
+}
+.submit-row .el-button + .el-button {
+  margin-left: 0;
+}
+.feedback-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 24px;
+}
+.feedback-actions .el-button + .el-button {
+  margin-left: 0;
+}
+.record-hint {
+  margin-top: 9px;
+  color: #047857;
+  font-size: 11.5px;
+  text-align: right;
+}
+.multi-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin-top: 9px;
+  color: var(--ys-muted);
+  font-size: 11.5px;
+}
+.summary-miss {
+  color: #b45309;
+}
+.summary-wrong {
+  color: #b91c1c;
 }
 .quota-alert {
   margin-top: 14px;
@@ -959,12 +1227,18 @@ onMounted(() => {
   font-size: 11.5px;
 }
 @media (max-width: 828px) {
-  .practice-top {
+  .practice-bar-inner {
+    height: auto;
     flex-wrap: wrap;
+    gap: 8px 14px;
+    padding: 11px 0;
   }
-  .practice-count {
+  .practice-title {
+    order: 3;
     width: 100%;
-    margin-left: 0;
+  }
+  .practice-bar-right {
+    margin-left: auto;
   }
   .question-card {
     padding: 22px 18px;
@@ -977,6 +1251,32 @@ onMounted(() => {
   }
   .result-stats {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 560px) {
+  .option-item {
+    align-items: flex-start;
+    gap: 8px;
+    padding: 12px;
+  }
+  .option-key {
+    margin-top: 1px;
+  }
+  .option-review {
+    font-size: 9.5px;
+    padding: 3px 6px;
+  }
+  .feedback-actions {
+    flex-wrap: wrap;
+  }
+  .feedback-actions .el-button {
+    margin-left: 0;
+  }
+  .result-row {
+    flex-wrap: wrap;
+  }
+  .result-stem {
+    white-space: normal;
   }
 }
 </style>

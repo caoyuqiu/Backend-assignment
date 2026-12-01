@@ -15,6 +15,7 @@ import {
   type WrongQuestionDetail,
   type WrongQuestionStats,
 } from '@/api';
+import WorkspaceShell from '@/components/WorkspaceShell.vue';
 
 const ERROR_LEVEL_LABEL: Record<string, string> = {
   light: '轻度',
@@ -237,7 +238,12 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="container wrong-page">
+  <WorkspaceShell
+    module="错题本"
+    eyebrow="WRONG QUESTIONS"
+    :context="`待复习 ${pendingCount} · 已掌握 ${masteredCount}`"
+  >
+  <div class="wrong-page">
     <div class="bank-tabs">
       <router-link to="/question-bank" class="bank-tab">题库练习</router-link>
       <router-link to="/wrong-questions" class="bank-tab active">错题本</router-link>
@@ -466,6 +472,7 @@ onMounted(() => {
       </template>
     </el-dialog>
   </div>
+  </WorkspaceShell>
 </template>
 
 <style scoped>

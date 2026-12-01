@@ -12,6 +12,7 @@ import {
   type StudentRouteDetail,
 } from '@/api';
 import PageContainer from '@/components/PageContainer.vue';
+import WorkspaceShell from '@/components/WorkspaceShell.vue';
 
 const DIFFICULTY_LABEL: Record<string, string> = {
   easy: '简单',
@@ -163,6 +164,11 @@ onMounted(() => {
 </script>
 
 <template>
+  <WorkspaceShell
+    module="学习路线"
+    eyebrow="LEARNING ROUTES"
+    :context="activeSubject?.subject.name ?? '按学科查看学习路线'"
+  >
   <PageContainer title="学习路线" description="按学科查看路线与课程，记录学习足迹并标记已学">
     <template #default>
       <div class="learning-page">
@@ -299,6 +305,7 @@ onMounted(() => {
       </div>
     </template>
   </PageContainer>
+  </WorkspaceShell>
 </template>
 
 <style scoped>

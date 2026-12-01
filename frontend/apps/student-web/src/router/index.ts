@@ -51,76 +51,6 @@ export const router = createRouter({
           meta: { title: '首页' },
         },
         {
-          path: 'learning',
-          name: 'learning',
-          component: LearningRouteView,
-          meta: {
-            title: '学习路线',
-            description: '按学科查看学习路线、课程顺序与学习进度（C03）。',
-            requiresAuth: true,
-          },
-        },
-        {
-          path: 'question-bank',
-          name: 'question-bank',
-          component: QuestionBankView,
-          meta: {
-            title: '题库中心',
-            description: '按学科与阶段浏览题库、开始刷题、复习错题（C04 / C05 / C06）。',
-            requiresAuth: true,
-          },
-        },
-        {
-          path: 'wrong-questions',
-          name: 'wrong-questions',
-          component: WrongBookView,
-          meta: {
-            title: '错题本',
-            description: '复习错题、查看错误等级并进入错题重练（C06）。',
-            requiresAuth: true,
-          },
-        },
-        {
-          path: 'practice-history',
-          name: 'practice-history',
-          component: PracticeHistoryView,
-          meta: {
-            title: '练习记录',
-            description: '查看已交卷练习的结果、错题与薄弱维度（C05）。',
-            requiresAuth: true,
-          },
-        },
-        {
-          path: 'question-bank/practice/:stageId',
-          name: 'practice',
-          component: PracticeView,
-          meta: {
-            title: '刷题练习',
-            description: '逐题作答并即时判分（C05）。',
-            requiresAuth: true,
-          },
-        },
-        {
-          path: 'interview',
-          name: 'interview',
-          component: InterviewView,
-          meta: {
-            title: 'AI 面试',
-            description: '按方向与难度进行 AI 模拟面试，查看历史面试与能力报告（C07）。',
-            requiresAuth: true,
-          },
-        },
-        {
-          path: 'ability',
-          name: 'ability',
-          component: AbilityView,
-          meta: {
-            title: '能力中心',
-            description: '查看刷题、面试与综合六维雷达、薄弱项与推荐内容（C09）。',
-            requiresAuth: true,
-          },
-        },
-        {
           path: 'messages',
           name: 'messages',
           component: MessagesView,
@@ -141,6 +71,76 @@ export const router = createRouter({
           },
         },
       ],
+    },
+    {
+      path: '/learning',
+      name: 'learning',
+      component: LearningRouteView,
+      meta: {
+        title: '学习路线',
+        description: '按学科查看学习路线、课程顺序与学习进度（C03）。',
+        requiresAuth: true,
+      },
+    },
+    {
+      path: '/question-bank',
+      name: 'question-bank',
+      component: QuestionBankView,
+      meta: {
+        title: '题库中心',
+        description: '按学科与阶段浏览题库、开始刷题、复习错题（C04 / C05 / C06）。',
+        requiresAuth: true,
+      },
+    },
+    {
+      path: '/wrong-questions',
+      name: 'wrong-questions',
+      component: WrongBookView,
+      meta: {
+        title: '错题本',
+        description: '复习错题、查看错误等级并进入错题重练（C06）。',
+        requiresAuth: true,
+      },
+    },
+    {
+      path: '/practice-history',
+      name: 'practice-history',
+      component: PracticeHistoryView,
+      meta: {
+        title: '练习记录',
+        description: '查看已交卷练习的结果、错题与薄弱维度（C05）。',
+        requiresAuth: true,
+      },
+    },
+    {
+      path: '/ability',
+      name: 'ability',
+      component: AbilityView,
+      meta: {
+        title: '能力中心',
+        description: '查看刷题、面试与综合六维雷达、薄弱项与推荐内容（C09）。',
+        requiresAuth: true,
+      },
+    },
+    {
+      path: '/question-bank/practice/:stageId',
+      name: 'practice',
+      component: PracticeView,
+      meta: {
+        title: '刷题练习',
+        description: '沉浸式逐题作答并即时判分（C05）。',
+        requiresAuth: true,
+      },
+    },
+    {
+      path: '/interview',
+      name: 'interview',
+      component: InterviewView,
+      meta: {
+        title: 'AI 面试',
+        description: '按方向与难度进行 AI 模拟面试，查看历史面试与能力报告（C07）。',
+        requiresAuth: true,
+      },
     },
     { path: '/:pathMatch(.*)*', name: 'not-found', component: NotFoundView },
   ],

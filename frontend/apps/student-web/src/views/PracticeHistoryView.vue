@@ -7,6 +7,7 @@ import {
   type PracticeSessionDetail,
   type PracticeSessionSummary,
 } from '@/api';
+import WorkspaceShell from '@/components/WorkspaceShell.vue';
 
 const MODE_LABEL: Record<string, string> = {
   sequence: '顺序练习',
@@ -94,7 +95,8 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="container history-page">
+  <WorkspaceShell module="练习记录" eyebrow="PRACTICE HISTORY" :context="`共 ${total} 次练习`">
+  <div class="history-page">
     <div class="bank-tabs">
       <router-link to="/question-bank" class="bank-tab">题库练习</router-link>
       <router-link to="/wrong-questions" class="bank-tab">错题本</router-link>
@@ -208,6 +210,7 @@ onMounted(() => {
       </template>
     </el-dialog>
   </div>
+  </WorkspaceShell>
 </template>
 
 <style scoped>

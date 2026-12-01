@@ -393,18 +393,26 @@ export interface PracticeQuota {
   remaining: number;
 }
 
+export interface PracticeAnswerState {
+  question_id: string;
+  answer: unknown;
+  result: PracticeGrade;
+}
+
 export interface PracticeStart {
   practice_ticket: string;
   client_session_key: string;
   mode: string;
   subject_id: string | null;
   stage_id: string | null;
+  started_at: string;
   expires_at: string;
   start_index: number;
   practiced_count: number;
   stage_question_count: number;
   short_answer_quota: PracticeQuota;
   questions: PracticeQuestion[];
+  answers: PracticeAnswerState[];
 }
 
 export interface PracticeHitPoint {
