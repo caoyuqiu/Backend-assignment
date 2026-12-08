@@ -1,0 +1,17 @@
+{
+  // 打开 .md 时默认使用 VS Code 自带的“富文本 Markdown 编辑器”，效果与 Typora 一致：
+  // 直接显示排版，同时可以像 Typora 一样直接编辑（需要纯源码时：右键 → 打开方式 → 文本编辑器）
+  "workbench.editorAssociations": {
+    "*.md": "vscode.markdown.editor"
+  },
+  // 富文本编辑器默认进入编辑模式（与 Typora 一致；改成 "read" 则默认只读）
+  "markdown.editor.initialMode": "edit",
+  // 以下为备用：使用 Ctrl+Shift+V 打开“Markdown 预览”时的排版设置
+  // 与 Typora 一致：源码中的单个换行在预览里也显示为换行
+  "markdown.preview.breaks": true,
+  "markdown.preview.fontSize": 15,
+  "markdown.preview.lineHeight": 1.75,
+  "markdown.preview.fontFamily": "\"Segoe UI\", \"Microsoft YaHei\", -apple-system, BlinkMacSystemFont, sans-serif",
+  // 自定义预览样式，尽量贴近 Typora 默认主题
+  "markdown.styles": [".vscode/markdown-preview.css"]
+}

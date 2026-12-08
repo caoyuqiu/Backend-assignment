@@ -1,0 +1,192 @@
+/*
+ * 让 VS Code 内置 Markdown 预览的排版更接近 Typora 默认主题。
+ * 只调整字体、行距、标题、表格、引用、代码块等版式，颜色同时适配亮色/暗色主题。
+ */
+
+body.vscode-body {
+  max-width: 920px;
+  margin: 0 auto;
+  padding: 32px 48px 96px;
+  font-family: "Segoe UI", "Microsoft YaHei", "PingFang SC", "Helvetica Neue", sans-serif;
+  font-size: 15px;
+  line-height: 1.75;
+}
+
+/* 标题：字号层级与 Typora 接近，h1/h2 带下边框 */
+body.vscode-body h1,
+body.vscode-body h2,
+body.vscode-body h3,
+body.vscode-body h4,
+body.vscode-body h5,
+body.vscode-body h6 {
+  margin-top: 1.4em;
+  margin-bottom: 0.8em;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+body.vscode-body h1 {
+  font-size: 2em;
+  padding-bottom: 0.3em;
+}
+
+body.vscode-body h2 {
+  font-size: 1.5em;
+  padding-bottom: 0.3em;
+}
+
+body.vscode-body h3 { font-size: 1.25em; }
+body.vscode-body h4 { font-size: 1.1em; }
+body.vscode-body h5 { font-size: 1em; }
+body.vscode-body h6 { font-size: 0.9em; font-weight: 600; }
+
+body.vscode-light h1,
+body.vscode-light h2 {
+  border-bottom: 1px solid #eaecef;
+}
+
+body.vscode-dark h1,
+body.vscode-dark h2 {
+  border-bottom: 1px solid #3c3c3c;
+}
+
+/* 段落与列表 */
+body.vscode-body p,
+body.vscode-body ul,
+body.vscode-body ol,
+body.vscode-body blockquote,
+body.vscode-body table,
+body.vscode-body pre {
+  margin-top: 0;
+  margin-bottom: 1em;
+}
+
+body.vscode-body ul,
+body.vscode-body ol {
+  padding-left: 2em;
+}
+
+body.vscode-body li + li {
+  margin-top: 0.25em;
+}
+
+/* 表格：完整边框 + 斑马纹，贴近 Typora 的 GitHub 风格 */
+body.vscode-body table {
+  border-collapse: collapse;
+  border-spacing: 0;
+  display: block;
+  max-width: 100%;
+  overflow: auto;
+}
+
+body.vscode-body th,
+body.vscode-body td {
+  padding: 6px 13px;
+  border: 1px solid;
+}
+
+body.vscode-light th,
+body.vscode-light td {
+  border-color: #dfe2e5;
+}
+
+body.vscode-light th {
+  background-color: #f6f8fa;
+}
+
+body.vscode-light tr:nth-child(2n) td {
+  background-color: #f8f9fa;
+}
+
+body.vscode-dark th,
+body.vscode-dark td {
+  border-color: #3c3c3c;
+}
+
+body.vscode-dark th {
+  background-color: rgba(255, 255, 255, 0.06);
+}
+
+body.vscode-dark tr:nth-child(2n) td {
+  background-color: rgba(255, 255, 255, 0.03);
+}
+
+/* 引用块：左侧竖线 + 灰色文字 */
+body.vscode-body blockquote {
+  padding: 0 1em;
+  border-left: 4px solid;
+}
+
+body.vscode-light blockquote {
+  border-left-color: #dfe2e5;
+  color: #6a737d;
+}
+
+body.vscode-dark blockquote {
+  border-left-color: #3c3c3c;
+  color: #b0b0b0;
+}
+
+/* 行内代码与代码块 */
+body.vscode-body code {
+  font-family: Consolas, "Cascadia Mono", "Courier New", monospace;
+  font-size: 85%;
+  padding: 0.2em 0.4em;
+  border-radius: 4px;
+}
+
+body.vscode-light code {
+  background-color: rgba(27, 31, 35, 0.06);
+}
+
+body.vscode-dark code {
+  background-color: rgba(255, 255, 255, 0.08);
+}
+
+body.vscode-body pre {
+  padding: 16px;
+  border-radius: 6px;
+  overflow: auto;
+  line-height: 1.5;
+}
+
+body.vscode-light pre {
+  background-color: #f6f8fa;
+}
+
+body.vscode-dark pre {
+  background-color: #1e1e1e;
+}
+
+body.vscode-body pre code {
+  padding: 0;
+  background: transparent;
+}
+
+/* 分隔线与链接 */
+body.vscode-body hr {
+  height: 2px;
+  margin: 24px 0;
+  border: 0;
+}
+
+body.vscode-light hr {
+  background-color: #e1e4e8;
+}
+
+body.vscode-dark hr {
+  background-color: #3c3c3c;
+}
+
+body.vscode-light a {
+  color: #0366d6;
+  text-decoration: none;
+}
+
+body.vscode-light a:hover {
+  text-decoration: underline;
+}
+
+body.vscode-body img {
+  max-width: 100%;
+}
